@@ -2,8 +2,10 @@
  *
  * Uso:  node build_epg.js
  *
- * Fuente: open-epg.com (XMLTV por país). Se descargan los países necesarios,
- * se filtran solo los canales de la lista y se guarda una versión compacta:
+ * Fuente principal: open-epg.com (XMLTV por país). Si un canal no está ahí (o
+ * no trae programas), se prueba EPGShare01 como respaldo (solo los mapeados en
+ * MAPA_EXTRA). Se descargan solo los países/archivos necesarios, se filtran los
+ * canales de la lista y se guarda una versión compacta:
  *
  *   {
  *     "actualizado": "2026-12-05T...",
@@ -20,12 +22,13 @@
  * con una coincidencia automática conservadora (nombre normalizado == id).
  *
  * Se usa de dos maneras:
- *   1) Local: actualizar_epg.bat lo genera y build_chuk.js lo incrusta en chuk.json.
+ *   1) Local: actualizar_epg.bat lo genera al lado del HTML.
  *   2) Automático: GitHub Actions lo regenera cada 6 horas y el reproductor lo
  *      descarga desde https://raw.githubusercontent.com/usuario/repo/main/epg.json
  */
 
 const fs = require('fs');
+const zlib = require('zlib');
 
 // De dónde se leen los nombres de canales cuando no hay chuk.json local.
 const URL_CANALES = process.env.CANALES_URL || 'https://pastebin.com/raw/cgeQU586';
@@ -66,6 +69,20 @@ const MAPA = {
   'Golf Channel':      ['ar', 'GolfChannel.ar'],
   'SNT':               ['py', 'CanalSNT.py'],
   'PX Sports':         ['ar', 'PXSports.ar']
+};
+
+// Fuente secundaria: EPGShare01. Se usa SOLO para canales que open-epg no
+// tiene (o no trae programas). Se descarga únicamente el archivo necesario.
+const FUENTES_EXTRA = {
+  us2: 'https://epgshare01.online/epgshare01/epg_ripper_US2.xml.gz',
+  jm1: 'https://epgshare01.online/epgshare01/epg_ripper_JM1.xml.gz'
+};
+
+// canal de la app -> [fuente extra, id XMLTV].
+// Estos ids son largos y propios de EPGShare01; por eso van mapeados a mano.
+const MAPA_EXTRA = {
+  'BEIN Ñ Sport': ['us2', 'beIN.Sports.En.Español.HD.us2'],
+  'Flow Sports':  ['jm1', 'Flow.Sports.jm']
 };
 
 function decodificar(s) {
@@ -129,7 +146,26 @@ function clave(s) {
 async function descargar(url) {
   const r = await fetch(url, { signal: AbortSignal.timeout(120000), headers: { 'User-Agent': 'Mozilla/5.0' } });
   if (!r.ok) throw new Error(`${url} -> HTTP ${r.status}`);
-  return await r.text();
+  const buf = Buffer.from(await r.arrayBuffer());
+  // EPGShare01 sirve .xml.gz; open-epg sirve XML plano.
+  if (buf[0] === 0x1f && buf[1] === 0x8b) return zlib.gunzipSync(buf).toString('utf8');
+  return buf.toString('utf8');
+}
+
+// Descarga y parsea una fuente extra una sola vez, solo si hace falta.
+const extraCache = new Map();
+async function programasExtra(fuente) {
+  if (extraCache.has(fuente)) return extraCache.get(fuente);
+  let mapa = null;
+  try {
+    process.stdout.write(`Descargando respaldo ${fuente}... `);
+    mapa = programas(await descargar(FUENTES_EXTRA[fuente]));
+    console.log(`${mapa.size} canales con grilla`);
+  } catch (e) {
+    console.log('ERROR ' + e.message);
+  }
+  extraCache.set(fuente, mapa);
+  return mapa;
 }
 
 // Lee los nombres de canales de un archivo tipo chuk.json (window.__TV_DATA__).
@@ -207,16 +243,33 @@ function resolverCanal(nombre, idx) {
   const sinFuente = [];
   const sinProgramas = [];
   const automaticos = [];
+  const respaldos = [];
 
   for (const nombre of objetivo) {
-    const res = resolverCanal(nombre, idx);
+    let res = resolverCanal(nombre, idx);
+    let origen = res ? 'open-epg' : null;
+    const lista = res ? ((mapas[res[0]] && mapas[res[0]].get(res[1])) || []) : [];
+    let filtrada = lista.filter(p => p[1] > desde && p[0] < hasta);
+
+    // Si open-epg no lo tiene (o no trae programas en el rango), se prueba
+    // la fuente secundaria, solo para los canales mapeados a mano.
+    if (!filtrada.length && MAPA_EXTRA[nombre]) {
+      const [fuente, idExtra] = MAPA_EXTRA[nombre];
+      const extra = await programasExtra(fuente);
+      const listaExtra = (extra && extra.get(idExtra)) || [];
+      const filtradaExtra = listaExtra.filter(p => p[1] > desde && p[0] < hasta);
+      if (filtradaExtra.length) {
+        res = [fuente, idExtra];
+        origen = 'EPGShare01';
+        filtrada = filtradaExtra;
+      }
+    }
+
     if (!res) { sinFuente.push(nombre); continue; }
-    const [pais, id] = res;
-    const lista = (mapas[pais] && mapas[pais].get(id)) || [];
-    const filtrada = lista.filter(p => p[1] > desde && p[0] < hasta);
-    if (!filtrada.length) { sinProgramas.push(`${nombre} (${pais}:${id})`); continue; }
-    canales[nombre] = { id, p: filtrada };
-    if (!MAPA[nombre]) automaticos.push(`${nombre} -> ${pais}:${id}`);
+    if (!filtrada.length) { sinProgramas.push(`${nombre} (${res[0]}:${res[1]})`); continue; }
+    canales[nombre] = { id: res[1], p: filtrada };
+    if (origen === 'EPGShare01') respaldos.push(`${nombre} -> ${res[0]}:${res[1]}`);
+    else if (!MAPA[nombre]) automaticos.push(`${nombre} -> ${res[0]}:${res[1]}`);
   }
 
   const salida = { actualizado: new Date().toISOString(), canales };
@@ -239,6 +292,7 @@ function resolverCanal(nombre, idx) {
   if (sinFuente.length) console.log('Sin grilla en la fuente:', sinFuente.join(', '));
   if (sinProgramas.length) console.log('Con id pero sin programas:', sinProgramas.join(', '));
   if (automaticos.length) console.log('Mapeados automáticamente:', automaticos.join(', '));
+  if (respaldos.length) console.log('Desde EPGShare01:', respaldos.join(', '));
 
   console.log('\n=== AHORA ===');
   for (const [nombre, cfg] of Object.entries(canales)) {
@@ -248,3 +302,4 @@ function resolverCanal(nombre, idx) {
     console.log(nombre.padEnd(20), `${hhmm(actual[0])}-${hhmm(actual[1])}  ${actual[2]}`);
   }
 })();
+
