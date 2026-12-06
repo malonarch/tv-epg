@@ -112,7 +112,9 @@ const MAPA = {
 // únicamente el archivo necesario y, si falla, se prueba open-epg igual.
 const FUENTES_EXTRA = {
   us2: 'https://epgshare01.online/epgshare01/epg_ripper_US2.xml.gz',
-  jm1: 'https://epgshare01.online/epgshare01/epg_ripper_JM1.xml.gz'
+  jm1: 'https://epgshare01.online/epgshare01/epg_ripper_JM1.xml.gz',
+  plex1: 'https://epgshare01.online/epgshare01/epg_ripper_PLEX1.xml.gz',
+  es1: 'https://epgshare01.online/epgshare01/epg_ripper_ES1.xml.gz'
 };
 
 // canal de la app -> [fuente extra, id XMLTV].
@@ -124,7 +126,16 @@ const MAPA_EXTRA = {
   'CNN Internacional': ['us2', 'CNN.International.us2'],
   'Fox News':        ['us2', 'Fox.News.Channel.HD.us2'],
   'Estrella TV':     ['us2', 'Estrella.TV.us2'],
-  'Flow Sports':     ['jm1', 'Flow.Sports.jm']
+  'TyC Sports Int.': ['us2', 'TyC.Sports.Internacional.USA.us2'],
+  'Flow Sports':     ['jm1', 'Flow.Sports.jm'],
+
+  // PLEX1: canales FAST de Plex (Telemundo, Canela, RCN).
+  'Telemundo Noticias':        ['plex1', 'plex.tv.Noticias.Telemundo.AHORA.plex'],
+  'CanelaTV Novelas & Dramas': ['plex1', 'plex.tv.Canela.TV.Novelas.y.Dramas.plex'],
+  'RCN MÁS':                   ['plex1', 'plex.tv.RCN.Más.plex'],
+
+  // ES1: Distrito TV (Madrid).
+  'Distrito TV':     ['es1', 'Distrito.TV.es']
 };
 
 function decodificar(s) {
@@ -185,13 +196,20 @@ function clave(s) {
     .replace(/[^a-z0-9]+/g, '');
 }
 
-async function descargar(url) {
-  const r = await fetch(url, { signal: AbortSignal.timeout(120000), headers: { 'User-Agent': 'Mozilla/5.0' } });
-  if (!r.ok) throw new Error(`${url} -> HTTP ${r.status}`);
-  const buf = Buffer.from(await r.arrayBuffer());
-  // EPGShare01 sirve .xml.gz; open-epg sirve XML plano.
-  if (buf[0] === 0x1f && buf[1] === 0x8b) return zlib.gunzipSync(buf).toString('utf8');
-  return buf.toString('utf8');
+async function descargar(url, intentos = 3) {
+  for (let intento = 1; intento <= intentos; intento++) {
+    const r = await fetch(url, { signal: AbortSignal.timeout(120000), headers: { 'User-Agent': 'Mozilla/5.0' } });
+    if (r.ok) {
+      const buf = Buffer.from(await r.arrayBuffer());
+      // EPGShare01 sirve .xml.gz; open-epg sirve XML plano.
+      if (buf[0] === 0x1f && buf[1] === 0x8b) return zlib.gunzipSync(buf).toString('utf8');
+      return buf.toString('utf8');
+    }
+    // open-epg limita pedidos seguidos (429). Se reintenta antes de rendirse.
+    const reintentable = r.status === 429 || r.status >= 500;
+    if (!reintentable || intento === intentos) throw new Error(`${url} -> HTTP ${r.status}`);
+    await new Promise((listo) => setTimeout(listo, intento * 5000));
+  }
 }
 
 // Descarga y parsea una fuente extra una sola vez, solo si hace falta.
@@ -354,8 +372,9 @@ function resolverCanal(nombre, indice) {
 
   // Si la fuente falla o viene incompleta, no se toca el epg.json anterior.
   // Así una caída momentánea de open-epg no rompe la grilla publicada.
-  // Con la lista de 215 canales se exige al menos el 55% para publicar.
-  const minimo = Math.max(20, Math.floor(objetivo.length * 0.55));
+  // Con la lista de 215 canales se exige al menos el 70% para publicar.
+  // Si open-epg limita pedidos (429) o falla un país, se conserva la grilla anterior.
+  const minimo = Math.max(20, Math.floor(objetivo.length * 0.70));
   if (total < minimo) {
     console.error('ERROR: se obtuvieron muy pocos canales (' + total + ' de ' + objetivo.length + ', mínimo ' + minimo + '). No se modificó epg.json.');
     process.exit(1);
