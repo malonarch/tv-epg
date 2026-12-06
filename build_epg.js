@@ -28,7 +28,7 @@
 const fs = require('fs');
 
 // De dónde se leen los nombres de canales cuando no hay chuk.json local.
-const URL_CANALES = process.env.CANALES_URL || 'https://pastebin.com/raw/TyHzq55L';
+const URL_CANALES = process.env.CANALES_URL || 'https://pastebin.com/raw/cgeQU586';
 
 const SOURCES = {
   ar: 'https://www.open-epg.com/files/argentina.xml',
