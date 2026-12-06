@@ -36,11 +36,16 @@ const URL_CANALES = process.env.CANALES_URL || 'https://pastebin.com/raw/cgeQU58
 const SOURCES = {
   ar: 'https://www.open-epg.com/files/argentina.xml',
   uy: 'https://www.open-epg.com/files/uruguay.xml',
-  py: 'https://www.open-epg.com/files/paraguay.xml'
+  py: 'https://www.open-epg.com/files/paraguay.xml',
+  mx: 'https://www.open-epg.com/files/mexico.xml',
+  es: 'https://www.open-epg.com/files/spain.xml',
+  cl: 'https://www.open-epg.com/files/chile.xml',
+  pe: 'https://www.open-epg.com/files/peru.xml',
+  kr: 'https://www.open-epg.com/files/korea.xml'
 };
 
 // Prioridad cuando el mismo canal existe en varios países.
-const ORDEN_PAIS = ['ar', 'uy', 'py'];
+const ORDEN_PAIS = ['ar', 'uy', 'py', 'mx', 'es', 'cl', 'pe', 'kr'];
 
 // canal de la app  ->  [archivo, id XMLTV]   (mapeos exactos conocidos)
 const MAPA = {
@@ -68,11 +73,43 @@ const MAPA = {
   'DSports 2 (Prime)': ['uy', 'DSports2.uy'],
   'Golf Channel':      ['ar', 'GolfChannel.ar'],
   'SNT':               ['py', 'CanalSNT.py'],
-  'PX Sports':         ['ar', 'PXSports.ar']
+  'PX Sports':         ['ar', 'PXSports.ar'],
+
+  // Lista nueva (215 canales): nombres que no coinciden exacto con el id XMLTV.
+  'América TV':        ['ar', 'America.ar'],
+  'LN+':               ['ar', 'LaNacion+.ar'],
+  'Warner Channel':    ['ar', 'Warner.ar'],
+  'Discovery Channel': ['ar', 'Discovery.ar'],
+  'Home and Health':   ['ar', 'DiscoveryHomeAndHealth.ar'],
+  'A&E':               ['ar', 'AandE.ar'],
+  'Film & Arts':       ['ar', 'FilmAndArts.ar'],
+  'TN (Todo Noticias)':['ar', 'TN.ar'],
+  'Argentinisima':     ['ar', 'ArgentinisimaSatelital.ar'],
+  'Azteca Corazón':    ['mx', 'AzCorazon.mx'],
+  'NatGeo HD':         ['cl', 'NATGEO.cl'],
+  'Latina TV Perú':    ['pe', 'Latina.pe'],
+  'Arirang':           ['kr', 'ArirangWorld.kr'],
+  'Sun':               ['ar', 'SunChannel.ar'],
+  'France 24 Español': ['ar', 'France24enEspañol.ar'],
+  '24h':               ['ar', 'Canal24horas.ar'],
+  'TV5 Monde':         ['uy', 'TV5Monde.uy'],
+  'Star TVE':          ['pe', 'StarTVE.pe'],
+  'Antena 3':          ['es', 'Antena3.es'],
+  'Canal 4 (Uruguay)': ['uy', 'Canal4.uy'],
+  'Canal 10 (Uruguay)':['uy', 'Canal10.uy'],
+  'Teledoce (Uruguay)':['uy', 'LaTele.uy'],
+  'Monte Carlo':       ['ar', 'Canal4Montecarlo.ar'],
+  'TV Ciudad':         ['uy', 'TVCiudad.uy'],
+  'Venus':             ['uy', 'Venus.uy'],
+  'Canal 9 N':         ['py', 'Canal9Noticias.py'],
+  'La Tele':           ['py', 'CanalLaTele.py'],
+  'El Trece Paraguay': ['py', 'ElTrece.py'],
+  'Paravision':        ['py', 'Paravision.py']
 };
 
-// Fuente secundaria: EPGShare01. Se usa SOLO para canales que open-epg no
-// tiene (o no trae programas). Se descarga únicamente el archivo necesario.
+// Fuente secundaria: EPGShare01. Se usa para canales que open-epg no tiene
+// con buena cobertura (noticias de EE. UU. y señales del Caribe). Se descarga
+// únicamente el archivo necesario y, si falla, se prueba open-epg igual.
 const FUENTES_EXTRA = {
   us2: 'https://epgshare01.online/epgshare01/epg_ripper_US2.xml.gz',
   jm1: 'https://epgshare01.online/epgshare01/epg_ripper_JM1.xml.gz'
@@ -81,8 +118,13 @@ const FUENTES_EXTRA = {
 // canal de la app -> [fuente extra, id XMLTV].
 // Estos ids son largos y propios de EPGShare01; por eso van mapeados a mano.
 const MAPA_EXTRA = {
-  'BEIN Ñ Sport': ['us2', 'beIN.Sports.En.Español.HD.us2'],
-  'Flow Sports':  ['jm1', 'Flow.Sports.jm']
+  'BEIN Ñ Sport':    ['us2', 'beIN.Sports.En.Español.HD.us2'],
+  'BBC':             ['us2', 'BBC.News.(North.America).HD.us2'],
+  'CNN':             ['us2', 'CNN.En.Español.us2'],
+  'CNN Internacional': ['us2', 'CNN.International.us2'],
+  'Fox News':        ['us2', 'Fox.News.Channel.HD.us2'],
+  'Estrella TV':     ['us2', 'Estrella.TV.us2'],
+  'Flow Sports':     ['jm1', 'Flow.Sports.jm']
 };
 
 function decodificar(s) {
@@ -197,26 +239,47 @@ async function nombresActuales() {
   }
 }
 
-// índice: clave del id  ->  [{ pais, id }, ...]
+// índice: clave del id  ->  [{ pais, id, progs }, ...]
+// `alias` repite los ids que empiezan con "canal" sin esa palabra, porque
+// open-epg a veces usa CanalHBO.mx para el canal que la app llama "HBO HD".
 function indiceCanales(mapas) {
-  const idx = new Map();
+  const exacto = new Map();
+  const alias = new Map();
+  const sufijo = new RegExp('\\.(' + Object.keys(SOURCES).join('|') + ')$', 'i');
+  const agregar = (mapa, k, item) => {
+    if (!k) return;
+    if (!mapa.has(k)) mapa.set(k, []);
+    mapa.get(k).push(item);
+  };
   for (const [pais, programas] of Object.entries(mapas)) {
-    for (const id of programas.keys()) {
-      const k = clave(id.replace(/\.(ar|uy|py)$/i, ''));
+    for (const [id, lista] of programas) {
+      const k = clave(id.replace(sufijo, ''));
       if (!k) continue;
-      if (!idx.has(k)) idx.set(k, []);
-      idx.get(k).push({ pais, id });
+      const item = { pais, id, progs: lista.length };
+      agregar(exacto, k, item);
+      if (k.startsWith('canal') && k.length > 5) agregar(alias, k.slice(5), item);
     }
   }
-  return idx;
+  return { exacto, alias };
 }
 
-function resolverCanal(nombre, idx) {
+function elegir(candidatos) {
+  return candidatos.slice().sort((a, b) => {
+    // Primero los que traen programas; después el país de prioridad y la cantidad.
+    if ((a.progs > 0) !== (b.progs > 0)) return a.progs > 0 ? -1 : 1;
+    const pa = ORDEN_PAIS.indexOf(a.pais), pb = ORDEN_PAIS.indexOf(b.pais);
+    if (pa !== pb) return pa - pb;
+    return b.progs - a.progs;
+  })[0];
+}
+
+function resolverCanal(nombre, indice) {
   if (MAPA[nombre]) return MAPA[nombre].slice();
-  const candidatos = idx.get(clave(nombre));
+  const k = clave(nombre);
+  const candidatos = indice.exacto.get(k) || indice.alias.get(k);
   if (!candidatos || !candidatos.length) return null;
-  candidatos.sort((a, b) => ORDEN_PAIS.indexOf(a.pais) - ORDEN_PAIS.indexOf(b.pais));
-  return [candidatos[0].pais, candidatos[0].id];
+  const mejor = elegir(candidatos);
+  return [mejor.pais, mejor.id];
 }
 
 (async () => {
@@ -227,9 +290,14 @@ function resolverCanal(nombre, idx) {
   const mapas = {};
   for (const [pais, url] of Object.entries(SOURCES)) {
     process.stdout.write(`Descargando ${pais}... `);
-    const texto = await descargar(url);
-    mapas[pais] = programas(texto);
-    console.log(`${mapas[pais].size} canales con grilla`);
+    try {
+      const texto = await descargar(url);
+      mapas[pais] = programas(texto);
+      console.log(`${mapas[pais].size} canales con grilla`);
+    } catch (e) {
+      mapas[pais] = new Map();
+      console.log('ERROR ' + e.message);
+    }
   }
 
   const idx = indiceCanales(mapas);
@@ -246,14 +314,13 @@ function resolverCanal(nombre, idx) {
   const respaldos = [];
 
   for (const nombre of objetivo) {
-    let res = resolverCanal(nombre, idx);
-    let origen = res ? 'open-epg' : null;
-    const lista = res ? ((mapas[res[0]] && mapas[res[0]].get(res[1])) || []) : [];
-    let filtrada = lista.filter(p => p[1] > desde && p[0] < hasta);
+    let res = null;
+    let origen = null;
+    let filtrada = [];
 
-    // Si open-epg no lo tiene (o no trae programas en el rango), se prueba
-    // la fuente secundaria, solo para los canales mapeados a mano.
-    if (!filtrada.length && MAPA_EXTRA[nombre]) {
+    // Para noticias de EE. UU. y señales del Caribe, EPGShare01 tiene una
+    // grilla más completa. Si falla, se sigue con open-epg.
+    if (MAPA_EXTRA[nombre]) {
       const [fuente, idExtra] = MAPA_EXTRA[nombre];
       const extra = await programasExtra(fuente);
       const listaExtra = (extra && extra.get(idExtra)) || [];
@@ -263,6 +330,13 @@ function resolverCanal(nombre, idx) {
         origen = 'EPGShare01';
         filtrada = filtradaExtra;
       }
+    }
+
+    if (!res) {
+      res = resolverCanal(nombre, idx);
+      origen = res ? 'open-epg' : null;
+      const lista = res ? ((mapas[res[0]] && mapas[res[0]].get(res[1])) || []) : [];
+      filtrada = lista.filter(p => p[1] > desde && p[0] < hasta);
     }
 
     if (!res) { sinFuente.push(nombre); continue; }
@@ -280,9 +354,10 @@ function resolverCanal(nombre, idx) {
 
   // Si la fuente falla o viene incompleta, no se toca el epg.json anterior.
   // Así una caída momentánea de open-epg no rompe la grilla publicada.
-  const minimo = Math.min(20, objetivo.length);
+  // Con la lista de 215 canales se exige al menos el 55% para publicar.
+  const minimo = Math.max(20, Math.floor(objetivo.length * 0.55));
   if (total < minimo) {
-    console.error('ERROR: se obtuvieron muy pocos canales (' + total + '). No se modificó epg.json.');
+    console.error('ERROR: se obtuvieron muy pocos canales (' + total + ' de ' + objetivo.length + ', mínimo ' + minimo + '). No se modificó epg.json.');
     process.exit(1);
   }
 
@@ -302,4 +377,3 @@ function resolverCanal(nombre, idx) {
     console.log(nombre.padEnd(20), `${hhmm(actual[0])}-${hhmm(actual[1])}  ${actual[2]}`);
   }
 })();
-
