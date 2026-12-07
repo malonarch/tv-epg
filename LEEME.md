@@ -78,18 +78,18 @@ El bot lee la lista desde el paste publicado en cada ejecución
 En el log de Actions se ve:
 
 ```
-Canales en la lista: 215 (leída)
-Canales con EPG: 171 de 215
-Sin grilla en la fuente: Diputados TV, Telemundo Deportes, UFC, LPF1, ...
+Canales en la lista: 217 (leída)
+Canales con EPG: 172 de 217
+Sin grilla en la fuente: Diputados TV, Telemundo Deportes, Red Bull TV, LPF1, ...
 Mapeados automáticamente: Telefe HD -> ar:Telefe.ar, ...
 Desde EPGShare01: TyC Sports Int. -> us2:TyC.Sports.Internacional.USA.us2, BBC -> us2:BBC.News.(North.America).HD.us2, Telemundo Noticias -> plex1:plex.tv.Noticias.Telemundo.AHORA.plex, ...
 ```
 
 Sin guía pública quedan, por ahora, los canales de eventos/FAST y algunos
-regionales: *LPF1–9*, *UFC*, *Telemundo Deportes*, *CanelaTV* (las otras tres
-señales), *Rakuten TV*, *MiamiTV*, *Televisa*, *Unife*, *CM Musical*,
-*Energy TV Music*, *RT en Español*, *GEN TV*, *NPY* y otros. La app funciona
-igual sin ellos.
+regionales: *LPF1–9*, *Red Bull TV*, *Telemundo Deportes*, *CanelaTV* (las
+otras tres señales), *Rakuten TV*, *MiamiTV*, *Televisa*, *Unife*, *CM
+Musical*, *Energy TV Music*, *Azteca Internacional*, *RT en Español*, *GEN TV*,
+*NPY* y otros. La app funciona igual sin ellos.
 
 Los IDs de EPGShare01 se verificaron con `epg_ripper_ALL_SOURCES1.txt`. No se
 mapearon `Unifé.TV.pt`, `CMTV.HD.pt`, `Energy.es` ni `Televisa.(XERV).mx`
